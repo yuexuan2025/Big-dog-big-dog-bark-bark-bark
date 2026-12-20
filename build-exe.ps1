@@ -1,6 +1,6 @@
 # 重新打包大狗Tap Windows 便携版 exe
 # 依赖：Node.js（含 npm），首次需要联网下载 Electron / electron-builder 工具链
-# 产出：dist\YuexuanDaGouTap-1.0.0-portable.exe
+# 产出：dist\YuexuanDaGouTap-2.0.0-portable.exe
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -25,7 +25,7 @@ if (-not (Test-Path 'node_modules\electron')) {
 Write-Host '打包中...'
 & npm run build:win
 
-$portable = 'dist\YuexuanDaGouTap-1.0.0-portable.exe'
+$portable = 'dist\YuexuanDaGouTap-2.0.0-portable.exe'
 if (-not (Test-Path $portable)) {
   throw "未找到输出：$portable"
 }

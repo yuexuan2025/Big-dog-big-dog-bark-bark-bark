@@ -3195,6 +3195,22 @@ function withTimeout(promise, ms, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/* 少数环境下 resume() 已 resolve 但状态要过一两帧才切到 running，
+ * 因此给一个很短的收敛窗口，避免误判成启动失败。 */
+async function ensureAudioRunning(timeoutMs = 600) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (ctx.state === 'running') return true;
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch (_) { /* 下一次循环再判断 */ }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  return ctx.state === 'running';
+}
+
 async function start() {
   if (started || starting) return;
   starting = true;
@@ -3206,7 +3222,7 @@ async function start() {
     if (ctx.state === 'suspended') {
       await withTimeout(ctx.resume(), AUDIO_RESUME_TIMEOUT_MS, '音频设备未就绪');
     }
-    if (ctx.state !== 'running') {
+    if (!(await ensureAudioRunning())) {
       throw new Error(`AudioContext 未运行：${ctx.state}`);
     }
     await withTimeout(loadSamples(), AUDIO_LOAD_TIMEOUT_MS, '音频解码超时');

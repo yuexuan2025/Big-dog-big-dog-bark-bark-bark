@@ -1,6 +1,6 @@
 {
   "name": "yuexuan-dagou-tap",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "大狗Tap — 点击/拖动屏幕的节奏音效玩具",
   "main": "electron/main.cjs",
   "author": "yuexuan",

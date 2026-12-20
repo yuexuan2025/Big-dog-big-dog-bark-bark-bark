@@ -23,37 +23,12 @@ python tools/find_piano_minimax.py
 # 2) 重建音频包与回归验证
 node tools/build_audio_data.mjs
 node tools/verify_runtime_mapping.mjs
-npm test          # = verify_interaction_queue + verify_resilience
+node tools/verify_interaction_queue.mjs
 ```
 
 `verify_runtime_mapping.mjs` **必须先成功运行 `analyze_pitch.py`**：它读取
 `tools/tmp/pitch-analysis-report.json`，文件不存在会直接退出。依赖 NumPy；
 未安装时先 `pip install numpy`。
-
-## 资源与三端同步
-
-网页、Electron 与 Android 共用同一套前端资源，资源变化必须走脚本：
-
-```powershell
-node tools/optimize_images.mjs          # PNG 立绘 → Image/*.webp（768px，q82）
-node tools/sync_android_assets.mjs      # 只校验 Android assets 是否与根目录一致
-node tools/sync_android_assets.mjs --write   # 写入副本并清理多余文件
-```
-
-`optimize_images.mjs` 只读取 `Image/*.png` 源图并生成同名 `.webp`，页面只引用
-WebP；Android 侧的 `assets/www` 只同步 WebP 产物，PNG 源图不会打进安装包。
-`sync_android_assets.mjs` 用 sha256 比较 `index.html / main.js / audio-data.js`
-与全部 WebP，缺失、内容不一致或残留文件都会让校验失败。
-
-## 冒烟测试
-
-```powershell
-npm run test:smoke      # = tools/smoke.cjs + tools/smoke_keys.cjs
-```
-
-两个冒烟脚本会起本地静态服务、启动无头 Chromium 并通过 CDP 断言界面与快捷键行为，
-失败时以非 0 退出。不依赖 Windows 打包产物，Linux/macOS/Windows 均可运行；
-找不到浏览器时用 `CHROME_PATH` 指定可执行文件路径。
 
 第一条命令会直接分析网页实际使用的音频，其中哈基米运行时键 `ha / ji / mi`
 分别读取 `ha_new.wav / ji_new.wav / mi_new.wav`。读取器同时支持 16 位 PCM 和
