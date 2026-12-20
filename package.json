@@ -34,6 +34,7 @@
       "main.js",
       "audio-data.js",
       "Image/**/*",
+      "!Image/*.png",
       "!**/*.map",
       "!**/.DS_Store"
     ],
