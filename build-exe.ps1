@@ -10,12 +10,17 @@ $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
-# afterPack 用来给主 exe 写图标
-$rcedit = 'C:\Users\user\AppData\Local\Temp\electron-builder-cache\winCodeSign\rcedit-x64.exe'
-if (-not (Test-Path $rcedit)) {
-  $rcedit = 'C:\Users\user\AppData\Local\electron-builder\Cache\winCodeSign\rcedit-x64.exe'
+# afterPack 用来给主 exe 写图标。rcedit 由 electron-builder 缓存在 LOCALAPPDATA 下，
+# 这里用环境变量拼接，换机器或换用户名也能找到。
+$rceditCandidates = @()
+if ($env:LOCALAPPDATA) {
+  $rceditCandidates = @(
+    (Join-Path $env:LOCALAPPDATA 'Temp\electron-builder-cache\winCodeSign\rcedit-x64.exe'),
+    (Join-Path $env:LOCALAPPDATA 'electron-builder\Cache\winCodeSign\rcedit-x64.exe')
+  )
 }
-if (Test-Path $rcedit) { $env:RCEDIT_PATH = $rcedit }
+$rcedit = $rceditCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($rcedit) { $env:RCEDIT_PATH = $rcedit }
 
 if (-not (Test-Path 'node_modules\electron')) {
   Write-Host '安装依赖...'
