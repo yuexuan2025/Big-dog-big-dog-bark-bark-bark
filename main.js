@@ -52,24 +52,24 @@ const SFX_SAMPLE_SETS = Object.freeze({
 });
 const CHARACTER_IMAGE_SETS = Object.freeze({
   dagou: Object.freeze({
-    close: 'Image/dagou_close_mouth.png',
-    open: 'Image/dagou_open_mouth.png',
+    close: 'Image/dagou_close_mouth.webp',
+    open: 'Image/dagou_open_mouth.webp',
     alt: '大狗',
   }),
   dingdong: Object.freeze({
-    close: 'Image/dingdongji_close_mouth.png',
-    open: 'Image/dingdongji_open_mouth.png',
+    close: 'Image/dingdongji_close_mouth.webp',
+    open: 'Image/dingdongji_open_mouth.webp',
     alt: '叮咚鸡',
   }),
   hajimi: Object.freeze({
-    close: 'Image/maodie_close_mouth.png',
-    open: 'Image/maodie_open_mouth.png',
+    close: 'Image/maodie_close_mouth.webp',
+    open: 'Image/maodie_open_mouth.webp',
     alt: '哈基米',
   }),
 });
 const HAJIMI_ATLAS_URL =
   'Image/donghaidihuang_atlas.webp?v=20260721-beat-synced';
-const HAJIMI_STATIC_ICON_URL = 'Image/maodie_close_mouth.png';
+const HAJIMI_STATIC_ICON_URL = 'Image/maodie_close_mouth.webp';
 const HAJIMI_ANIMATION_ICON_URL = 'Image/donghaidihuang_icon.webp';
 const HAJIMI_ANIMATION_BEATS = 9;
 const HAJIMI_FRAMES_PER_BEAT = 12;
@@ -422,6 +422,18 @@ function showNotice(message, isError = false) {
     appNotice.classList.remove('is-visible');
     appNotice.setAttribute('aria-hidden', 'true');
   }, 3200);
+}
+
+const ERROR_NOTICE_INTERVAL_MS = 5000;
+let lastErrorNoticeAt = 0;
+
+/* 同一类错误常在 setInterval / rAF 里连续复现，提示条只允许每 5 秒一次，
+ * 否则会不断重置计时器，把界面刷成一直闪的提示。 */
+function reportRuntimeError(message) {
+  const now = Date.now();
+  if (now - lastErrorNoticeAt < ERROR_NOTICE_INTERVAL_MS) return;
+  lastErrorNoticeAt = now;
+  showNotice(message, true);
 }
 
 function clearQueuedPerformanceInput() {
@@ -1181,9 +1193,38 @@ async function loadSamples() {
       throw new Error(`Missing embedded audio sample: ${n}`);
     }
     buffers[n] = await ctx.decodeAudioData(b64ToArrayBuffer(encoded));
-    sustainLoops[n] = SUSTAIN_REGIONS[n]?.enabled
-      ? buildSustainTexture(buffers[n], SUSTAIN_REGIONS[n])
-      : null;
+    // 延音纹理是纯 CPU 的 WSOLA 合成（实测单段 85–103 ms），延后构建
+    sustainLoops[n] = null;
+  }
+}
+
+/* 纹理未就绪时 playPressVoice 会自动退化为一次性短音，
+ * 因此把构建放到启动完成之后、逐段让出主线程，避免首帧被冻结。 */
+const sustainTextureQueue = [];
+let sustainTextureTimer = 0;
+
+function scheduleSustainTextureBuild() {
+  sustainTextureQueue.length = 0;
+  for (const n of RUNTIME_SAMPLE_NAMES) {
+    if (SUSTAIN_REGIONS[n]?.enabled && buffers[n] && !sustainLoops[n]) {
+      sustainTextureQueue.push(n);
+    }
+  }
+  pumpSustainTextureQueue();
+}
+
+function pumpSustainTextureQueue() {
+  sustainTextureTimer = 0;
+  const name = sustainTextureQueue.shift();
+  if (!name) return;
+  try {
+    sustainLoops[name] = buildSustainTexture(buffers[name], SUSTAIN_REGIONS[name]);
+  } catch (error) {
+    // 单段纹理失败只影响该音色的长音，保留一次性短音即可
+    console.error('[大狗Tap] 延音纹理构建失败', name, error);
+  }
+  if (sustainTextureQueue.length) {
+    sustainTextureTimer = setTimeout(pumpSustainTextureQueue, 0);
   }
 }
 
@@ -1521,8 +1562,20 @@ function scheduleStep(s, t) {
   if (pos % 2 === 0) bass(t, ch.bass, pos % 4 === 0 ? 0.4 : 0.26);
 }
 
+/* 定时器被后台、最小化或长卡顿挂起后，nextNoteTime 会停在过去。
+ * 不重同步就会把落后的几十步一次性补齐（全部立即起播，形成一串巨响），
+ * 落后到负值还会让 setValueAtTime 抛 RangeError 并在 setInterval 里反复失败。 */
+const SCHEDULER_MAX_LAG = 0.25;    // 允许的最大落后秒数
+const SCHEDULER_RESUME_LEAD = 0.05; // 恢复时从当前时刻之后重新起拍
+
 function scheduler() {
-  const horizon = ctx.currentTime + INPUT_LOOKAHEAD;
+  const now = ctx.currentTime;
+  if (nextNoteTime < now - SCHEDULER_MAX_LAG) {
+    nextNoteTime = now + SCHEDULER_RESUME_LEAD;
+    // 待调度输入按新的节拍网格重排，避免用过期时间戳立即发声
+    reflowQueuedInputTimes();
+  }
+  const horizon = now + INPUT_LOOKAHEAD;
   while (nextNoteTime < horizon) {
     scheduleStep(stepCount, nextNoteTime);
     nextNoteTime += S16;
@@ -2114,9 +2167,14 @@ function getStageMetrics() {
   };
 }
 
+/* 画布后备存储按面积封顶：大窗口 × 高 DPR 时（例如 2560×1440@2x）
+ * 不封顶会分配十几 MB 像素并每帧全清。 */
+const MAX_CANVAS_PIXELS = 4.0e6;
+
 function fxResize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
   const { width, height } = getStageMetrics();
+  const budgetRatio = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, width * height));
+  const dpr = Math.max(1, Math.min(devicePixelRatio || 1, 2, budgetRatio));
   fxW = width;
   fxH = height;
   const sceneUnit = fxW >= fxH ? fxH / 2 : fxW / 1.5;
@@ -2745,35 +2803,41 @@ function scheduleActivationVisual(zi, when) {
 }
 
 function playQueuedInput(entry) {
-  const audioSample = entry.audioSample ?? resolveSfxSample(entry.sample);
-  const rate = barkPlaybackRate(
-    audioSample,
-    entry.pitchTier,
-    entry.targetMidi,
-    entry.pianoOctaveStart,
-  );
-  if (entry.kind === 'sustain-retune') {
-    if (retuneSustainVoice(entry.voice, rate, entry.when)) {
-      scheduleActivationVisual(entry.zone, entry.when);
+  try {
+    const audioSample = entry.audioSample ?? resolveSfxSample(entry.sample);
+    const rate = barkPlaybackRate(
+      audioSample,
+      entry.pitchTier,
+      entry.targetMidi,
+      entry.pianoOctaveStart,
+    );
+    if (entry.kind === 'sustain-retune') {
+      if (retuneSustainVoice(entry.voice, rate, entry.when)) {
+        scheduleActivationVisual(entry.zone, entry.when);
+      }
+      return;
     }
-    return;
-  }
 
-  const state = pointers.get(entry.pointerId);
-  const stillHeld =
-    state &&
-    state.zone === entry.zone &&
-    state.pendingEntryId === entry.id;
-  const voice = playPressVoice(audioSample, rate, entry.when);
+    const state = pointers.get(entry.pointerId);
+    const stillHeld =
+      state &&
+      state.zone === entry.zone &&
+      state.pendingEntryId === entry.id;
+    const voice = playPressVoice(audioSample, rate, entry.when);
 
-  if (stillHeld) {
-    state.pendingEntryId = null;
-    state.voice = voice;
-  } else if (voice) {
-    // 已滑过或已松手的 jiao 只保留短音，不进入未来的长音循环。
-    releaseVoice(voice, true);
+    if (stillHeld) {
+      state.pendingEntryId = null;
+      state.voice = voice;
+    } else if (voice) {
+      // 已滑过或已松手的 jiao 只保留短音，不进入未来的长音循环。
+      releaseVoice(voice, true);
+    }
+    scheduleActivationVisual(entry.zone, entry.when);
+  } catch (error) {
+    // 单条输入异常只丢弃这一条，不能连带调度器和后续输入一起失效
+    console.error('[大狗Tap] 输入播放失败', error);
+    reportRuntimeError('部分音符播放异常。');
   }
-  scheduleActivationVisual(entry.zone, entry.when);
 }
 
 function scheduleQueuedInputs(horizon) {
@@ -2799,11 +2863,49 @@ function clearInputVisualTimers() {
 /* ============================================================
  * 节拍动画循环：大狗律动（压缩 + 晃动）+ 长按果冻动画 + 全屏特效
  * ==========================================================*/
+let restPoseApplied = false;
+
+/* 首屏（未开始）且所有弹簧都已静止时没有可画的帧：
+ * 这里短路掉每帧的样式写入与全屏清屏，避免静止页面持续 60fps 重绘。 */
+function isIdleFrame() {
+  return (
+    !started &&
+    fxList.length === 0 &&
+    !mouthPopped &&
+    Math.abs(barkPop) < 1e-3 &&
+    Math.abs(barkPopVel) < 1e-2 &&
+    Math.abs(holdLevel) < 1e-3 &&
+    Math.abs(jellyScale - 1) < 1e-3 &&
+    Math.abs(jellyVel) < 1e-2
+  );
+}
+
+function applyRestPose() {
+  if (restPoseApplied) return;
+  restPoseApplied = true;
+  barkPop = 0;
+  barkPopVel = 0;
+  holdLevel = 0;
+  jellyScale = 1;
+  jellyVel = 0;
+  dogEl.style.transform = '';
+  dogInner.style.transform = '';
+  dogJelly.style.transform = '';
+  dogJelly.style.filter = '';
+  updateUiRhythm(null);
+  fx2d.clearRect(0, 0, fxW, fxH);
+}
+
 function tick() {
   requestAnimationFrame(tick);
   const now = nowSec();
   const dt = Math.min(0.05, Math.max(0.001, now - lastTick));
   lastTick = now;
+  if (isIdleFrame()) {
+    applyRestPose();
+    return;
+  }
+  restPoseApplied = false;
   const uiBeatPosition = getAudioBeatPosition();
   updateUiRhythm(uiBeatPosition);
   if (hajimiAnimationEnabled && hajimiAnimationReady) {
@@ -3037,7 +3139,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('error', (event) => {
   console.error('[大狗Tap] 未捕获错误', event.message, event.filename, event.lineno);
   if (!started) return;
-  showNotice('脚本出现异常，部分功能可能不可用。', true);
+  reportRuntimeError('脚本出现异常，部分功能可能不可用。');
 });
 window.addEventListener('unhandledrejection', (event) => {
   console.error('[大狗Tap] 未处理的 Promise 拒绝', event.reason);
@@ -3049,6 +3151,26 @@ function stopScheduler() {
   schedulerTimer = 0;
 }
 
+/* 从后台或 bfcache 回到前台时恢复音乐。
+ * pagehide 只停表、不把 started 复位；缺了这里，网页端返回后 BGM 会永久静音。 */
+function resumeAfterBackground() {
+  if (!started || !ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => { /* 下次用户点击时会再次尝试 */ });
+  }
+  if (nextNoteTime < ctx.currentTime) {
+    nextNoteTime = ctx.currentTime + SCHEDULER_RESUME_LEAD;
+  }
+  if (!schedulerTimer) schedulerTimer = setInterval(scheduler, 25);
+  reflowQueuedInputTimes();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) resumeAfterBackground();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) resumeAfterBackground();
+});
 window.addEventListener('pagehide', stopScheduler);
 window.addEventListener('beforeunload', stopScheduler);
 
@@ -3058,6 +3180,21 @@ window.addEventListener('beforeunload', stopScheduler);
 let starting = false;
 let schedulerTimer = 0;
 
+const AUDIO_RESUME_TIMEOUT_MS = 2500;
+const AUDIO_LOAD_TIMEOUT_MS = 12000;
+
+/* AudioContext.resume() 在自动播放策略或音频焦点异常时可能永不 resolve。
+ * 不设超时，starting 会永久为 true，用户再也无法重试。 */
+function withTimeout(promise, ms, message) {
+  let timer = 0;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  // 超时之后原始 promise 仍可能被拒绝，这里兜住，避免未处理的 Promise 拒绝
+  promise.catch(() => {});
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function start() {
   if (started || starting) return;
   starting = true;
@@ -3066,8 +3203,13 @@ async function start() {
 
   try {
     initAudio();
-    if (ctx.state === 'suspended') await ctx.resume();
-    await loadSamples();
+    if (ctx.state === 'suspended') {
+      await withTimeout(ctx.resume(), AUDIO_RESUME_TIMEOUT_MS, '音频设备未就绪');
+    }
+    if (ctx.state !== 'running') {
+      throw new Error(`AudioContext 未运行：${ctx.state}`);
+    }
+    await withTimeout(loadSamples(), AUDIO_LOAD_TIMEOUT_MS, '音频解码超时');
 
     startTime = ctx.currentTime + 0.12;
     nextNoteTime = startTime;
@@ -3078,8 +3220,15 @@ async function start() {
 
     started = true;
     overlay.classList.add('hide');
+    // 延音纹理不阻塞首帧：空闲时逐段构建
+    if (window.requestIdleCallback) {
+      requestIdleCallback(scheduleSustainTextureBuild, { timeout: 1500 });
+    } else {
+      setTimeout(scheduleSustainTextureBuild, 200);
+    }
   } catch (error) {
     console.error('[大狗Tap] 启动失败', error);
+    stopScheduler();
     started = false;
     subEl.textContent = '加载失败，点击重试';
     overlay.classList.remove('hide');

@@ -9,7 +9,12 @@
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win portable",
-    "build:win:dir": "electron-builder --win --dir"
+    "build:win:dir": "electron-builder --win --dir",
+    "test": "node tools/verify_interaction_queue.mjs && node tools/verify_resilience.mjs",
+    "test:smoke": "node tools/smoke.cjs && node tools/smoke_keys.cjs",
+    "assets:images": "node tools/optimize_images.mjs",
+    "assets:sync": "node tools/sync_android_assets.mjs --write",
+    "assets:check": "node tools/sync_android_assets.mjs"
   },
   "devDependencies": {
     "electron": "^33.2.0",

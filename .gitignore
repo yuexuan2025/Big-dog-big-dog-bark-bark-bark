@@ -1,0 +1,15 @@
+node_modules/
+dist/
+tools/tmp/
+*.log
+.DS_Store
+
+# 构建与打包中间产物（Windows / Android）
+*.zip
+*.apk
+*.aab
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
