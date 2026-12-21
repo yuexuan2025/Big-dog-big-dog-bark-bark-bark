@@ -13,3 +13,14 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+# 本地环境与密钥文件
+*.keystore
+*.jks
+keystore.properties
+.env
+.idea/
+.vscode/
+Thumbs.db
+*.part
+*.tmp

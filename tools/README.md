@@ -67,7 +67,7 @@ node tools/verify_interaction_queue.mjs
 
 ```powershell
 node tools\build_character_animation.mjs `
-  --source-directory '<工作目录>'
+  --source-directory '<PNG 序列目录>'
 ```
 
 默认输出到 `Image/donghaidihuang_atlas.webp`。页面只会在首次选择哈基米后
