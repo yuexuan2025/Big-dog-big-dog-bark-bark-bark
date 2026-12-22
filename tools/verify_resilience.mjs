@@ -327,11 +327,10 @@ assert.ok(
   'package.json 缺少图片生成脚本入口',
 );
 assert.equal(packageJson.license, 'MIT', 'package.json 的 license 必须与 LICENSE 一致');
-for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) {
-  assert.ok(fs.existsSync(path.join(rootDir, file)), `缺少 ${file}`);
-}
+assert.ok(fs.existsSync(path.join(rootDir, 'LICENSE')), '缺少 LICENSE');
 const readmeSource = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
-assert.match(readmeSource, /THIRD-PARTY-NOTICES\.md/, 'README 必须指向第三方素材说明');
+assert.match(readmeSource, /【许可】/, 'README 必须保留许可说明段');
+assert.match(readmeSource, /MIT 许可证授权，详见 LICENSE/, 'README 的许可说明必须指向 LICENSE');
 
 // 打包脚本不能把版本号写死，否则升版本后找不到产物
 const buildScript = fs.readFileSync(path.join(rootDir, 'build-exe.ps1'), 'utf8');
