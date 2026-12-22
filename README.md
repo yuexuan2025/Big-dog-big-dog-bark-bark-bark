@@ -21,5 +21,7 @@
 - 节奏吸附、八度切换、按键网格
 - 本地保存音量与设置
 
+素材版权：角色图像与音频的权利归原权利人所有，仅作非商业学习用途；代码以 [MIT](LICENSE) 许可，素材细节见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
 
 by:yuexuan

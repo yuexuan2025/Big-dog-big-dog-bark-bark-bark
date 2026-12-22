@@ -49,6 +49,7 @@ vm.runInNewContext(
   `
   let nextNoteTime = 0;
   let stepCount = 0;
+  let startTime = 0;
   let reflowCount = 0;
   const scheduledTimes = [];
   const INPUT_LOOKAHEAD = 0.12;
@@ -65,6 +66,7 @@ vm.runInNewContext(
       ctx.currentTime = now;
       nextNoteTime = nextNote;
       stepCount = step;
+      startTime = -1;
       scheduledTimes.length = 0;
       reflowCount = 0;
       scheduler();
@@ -73,6 +75,7 @@ vm.runInNewContext(
         reflowCount,
         nextNoteTime,
         stepCount,
+        startTime,
       };
     },
   };
@@ -102,6 +105,17 @@ assert.ok(
   lagged.nextNoteTime >= 20,
   `重同步后 nextNoteTime 必须追到当前时刻之后，实际 ${lagged.nextNoteTime}`,
 );
+// 视觉节拍与点击量化都以 startTime 为基准，重同步时基准必须一起平移
+assert.equal(
+  lagged.startTime,
+  lagged.nextNoteTime - lagged.stepCount * 0.1171875,
+  '重同步必须把 startTime 平移到新的节拍网格上',
+);
+assert.equal(
+  normal.startTime,
+  -1,
+  '正常推进不应改动 startTime，避免音频与视觉相位偏移',
+);
 
 /* ---------------- 2. 回到前台要恢复调度器与音频上下文 ---------------- */
 const resumeSandbox = {};
@@ -110,6 +124,8 @@ vm.runInNewContext(
   let started = true;
   let schedulerTimer = 0;
   let nextNoteTime = 1;
+  let stepCount = 0;
+  let startTime = 0;
   let resumeCalls = 0;
   let reflowCount = 0;
   let intervalCalls = 0;
@@ -118,6 +134,7 @@ vm.runInNewContext(
     state: 'suspended',
     resume() { resumeCalls++; return Promise.resolve(); },
   };
+  const S16 = 0.1171875;
   ${schedulerConstants}
   function setInterval(fn, ms) { intervalCalls++; return 4242; }
   function scheduler() {}
@@ -128,12 +145,22 @@ vm.runInNewContext(
       started = options.started ?? true;
       ctx.state = options.state ?? 'suspended';
       nextNoteTime = options.nextNoteTime ?? 1;
+      stepCount = options.stepCount ?? 0;
+      startTime = -1;
       schedulerTimer = options.schedulerTimer ?? 0;
       resumeCalls = 0;
       reflowCount = 0;
       intervalCalls = 0;
       resumeAfterBackground();
-      return { resumeCalls, reflowCount, intervalCalls, nextNoteTime, schedulerTimer };
+      return {
+        resumeCalls,
+        reflowCount,
+        intervalCalls,
+        nextNoteTime,
+        schedulerTimer,
+        stepCount,
+        startTime,
+      };
     },
   };
   `,
@@ -147,6 +174,17 @@ assert.equal(resumed.intervalCalls, 1, '调度器被 pagehide 停掉后必须重
 assert.equal(resumed.schedulerTimer, 4242, '重建的 interval 句柄必须写回 schedulerTimer');
 assert.ok(resumed.nextNoteTime >= 30, '恢复时 nextNoteTime 必须追到当前时刻之后');
 assert.equal(resumed.reflowCount, 1, '恢复后必须重排待调度输入');
+assert.equal(
+  resumed.startTime,
+  resumed.nextNoteTime - resumed.stepCount * 0.1171875,
+  '回到前台重同步时 startTime 必须一并平移，音频与视觉不能错拍',
+);
+const midStepResume = resumeApi.run({ nextNoteTime: 1, stepCount: 37 });
+assert.equal(
+  midStepResume.startTime,
+  midStepResume.nextNoteTime - 37 * 0.1171875,
+  '重同步必须按当前步进量补偿 startTime',
+);
 
 const stillRunning = resumeApi.run({ state: 'running', schedulerTimer: 99 });
 assert.equal(stillRunning.resumeCalls, 0, '运行态不应重复 resume');
@@ -288,6 +326,25 @@ assert.ok(
   packageJson.scripts?.['assets:images']?.includes('optimize_images'),
   'package.json 缺少图片生成脚本入口',
 );
+assert.equal(packageJson.license, 'MIT', 'package.json 的 license 必须与 LICENSE 一致');
+for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) {
+  assert.ok(fs.existsSync(path.join(rootDir, file)), `缺少 ${file}`);
+}
+const readmeSource = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+assert.match(readmeSource, /THIRD-PARTY-NOTICES\.md/, 'README 必须指向第三方素材说明');
+
+// 打包脚本不能把版本号写死，否则升版本后找不到产物
+const buildScript = fs.readFileSync(path.join(rootDir, 'build-exe.ps1'), 'utf8');
+assert.doesNotMatch(
+  buildScript,
+  /YuexuanDaGouTap-\d+\.\d+\.\d+-portable\.exe/,
+  'build-exe.ps1 不应硬编码版本化的 exe 文件名',
+);
+assert.match(
+  buildScript,
+  /\$version = \$packageJson\.version/,
+  'build-exe.ps1 的产物名必须从 package.json 的 version 拼接',
+);
 
 /* ---------------- 9. 内嵌音频包必须与 audio/*.wav 保持一致 ---------------- */
 // 采样清单只认 tools/build_audio_data.mjs，避免测试与构建各维护一份。
@@ -379,7 +436,7 @@ assert.ok(afterPackError, '找不到 rcedit 时 afterPack 必须报错，不能�
 assert.match(String(afterPackError.message), /rcedit/, '错误信息必须指明缺少 rcedit');
 
 console.log('Resilience verification passed:');
-console.log('- scheduler resyncs after long stalls instead of replaying every missed step');
+console.log('- scheduler resyncs after long stalls and keeps the beat grid phase-consistent');
 console.log('- pagehide / visibilitychange restore the beat scheduler and audio context');
 console.log('- start() aborts a hung AudioContext.resume() instead of locking the overlay');
 console.log('- runtime error notices are throttled');

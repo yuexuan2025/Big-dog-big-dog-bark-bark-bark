@@ -4,7 +4,7 @@
   "description": "大狗Tap — 点击/拖动屏幕的节奏音效玩具",
   "main": "electron/main.cjs",
   "author": "yuexuan",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "start": "electron .",

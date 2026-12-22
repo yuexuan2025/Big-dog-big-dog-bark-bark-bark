@@ -1608,6 +1608,9 @@ function scheduler() {
   const now = ctx.currentTime;
   if (nextNoteTime < now - SCHEDULER_MAX_LAG) {
     nextNoteTime = now + SCHEDULER_RESUME_LEAD;
+    // 第 0 步的基准时间必须跟着平移，否则视觉节拍与点击量化仍停在旧相位，
+    // 和重新起拍的音频网格错开半个八分音符。
+    startTime = nextNoteTime - stepCount * S16;
     // 待调度输入按新的节拍网格重排，避免用过期时间戳立即发声
     reflowQueuedInputTimes();
   }
@@ -3196,6 +3199,8 @@ function resumeAfterBackground() {
   }
   if (nextNoteTime < ctx.currentTime) {
     nextNoteTime = ctx.currentTime + SCHEDULER_RESUME_LEAD;
+    // 与 scheduler 的落后重置一致：基准时间一起平移，音频与视觉保持同一相位。
+    startTime = nextNoteTime - stepCount * S16;
   }
   if (!schedulerTimer) schedulerTimer = setInterval(scheduler, 25);
   reflowQueuedInputTimes();

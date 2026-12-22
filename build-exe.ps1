@@ -1,9 +1,13 @@
 # 重新打包大狗Tap Windows 便携版 exe
 # 依赖：Node.js（含 npm），首次需要联网下载 Electron / electron-builder 工具链
-# 产出：dist\YuexuanDaGouTap-2.0.0-portable.exe
+# 产出：dist\YuexuanDaGouTap-<version>-portable.exe（版本取自 package.json）
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+$packageJson = Get-Content 'package.json' -Raw | ConvertFrom-Json
+$version = $packageJson.version
+if (-not $version) { throw 'package.json 缺少 version 字段，无法确定产物名' }
 
 # 国内镜像，避免 GitHub 超时
 $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
@@ -30,7 +34,7 @@ if (-not (Test-Path 'node_modules\electron')) {
 Write-Host '打包中...'
 & npm run build:win
 
-$portable = 'dist\YuexuanDaGouTap-2.0.0-portable.exe'
+$portable = "dist\YuexuanDaGouTap-$version-portable.exe"
 if (-not (Test-Path $portable)) {
   throw "未找到输出：$portable"
 }
