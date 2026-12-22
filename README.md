@@ -5,7 +5,7 @@
 
 **Windows**
 
-1. 下载
+1. [下载最新版本](https://github.com/yuexuan2025/Big-dog-big-dog-bark-bark-bark/releases/latest)
 2. 双击运行，点击任意位置开始
 
 **网页版**
