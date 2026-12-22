@@ -53,6 +53,50 @@ const PORT = Number(process.env.SMOKE_CDP_PORT || 9320);
     assert.check('未开始时顶部控件带启动锁样式', lockedControls.locked === true, JSON.stringify(lockedControls));
     assert.check('未开始时音乐按钮不可命中', lockedControls.hitId !== 'music-toggle', lockedControls.hitId);
 
+    // 键盘同样要挡住：音量/静音快捷键不得在启动前生效或写存储
+    const lockedKeys = await ev(`(function(){
+      const before = { volume: volumePercent, bgm: bgmMuted, sfx: sfxMuted };
+      const storedBefore = localStorage.getItem('yuexuan_volume_v1');
+      const keys = [
+        { key: 'ArrowUp', code: 'ArrowUp' },
+        { key: 'ArrowDown', code: 'ArrowDown' },
+        { key: 'm', code: 'KeyM' },
+        { key: 'n', code: 'KeyN' },
+      ];
+      for (const k of keys) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: k.key, code: k.code, bubbles: true }));
+      }
+      return {
+        before,
+        after: { volume: volumePercent, bgm: bgmMuted, sfx: sfxMuted },
+        storedBefore,
+        storedAfter: localStorage.getItem('yuexuan_volume_v1'),
+        started,
+      };
+    })()`);
+    assert.check('未开始时键盘不改音量', lockedKeys.before.volume === lockedKeys.after.volume,
+      JSON.stringify(lockedKeys));
+    assert.check('未开始时键盘不改静音',
+      lockedKeys.before.bgm === lockedKeys.after.bgm && lockedKeys.before.sfx === lockedKeys.after.sfx,
+      JSON.stringify(lockedKeys.after));
+    assert.check('未开始时键盘不写本地存储',
+      lockedKeys.storedBefore === null && lockedKeys.storedAfter === null, String(lockedKeys.storedAfter));
+
+    const licenseLink = await ev(`(function(){
+      const link = document.querySelector('.about-card .about-link');
+      if (!link) return null;
+      return {
+        href: link.getAttribute('href'),
+        target: link.getAttribute('target'),
+        rel: link.getAttribute('rel'),
+        text: link.textContent.trim(),
+      };
+    })()`);
+    assert.check('关于卡提供许可证入口',
+      licenseLink && licenseLink.href === 'LICENSE' && licenseLink.target === '_blank' &&
+        /noopener/.test(licenseLink.rel || ''),
+      JSON.stringify(licenseLink));
+
     // 启动：首次点击解锁音频
     await ev(`document.getElementById('stage').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,clientX:120,clientY:120,isPrimary:true}))`);
     let started = null;

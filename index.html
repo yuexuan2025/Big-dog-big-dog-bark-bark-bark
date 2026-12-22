@@ -797,6 +797,20 @@
     font-size: 13px;
     opacity: .85;
   }
+  .about-link {
+    align-self: flex-start;
+    margin-top: 2px;
+    color: #b57e00;
+    font-size: 13px;
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .about-link:focus-visible {
+    outline: 2px solid rgba(62, 123, 250, .32);
+    outline-offset: 2px;
+  }
 
   /* 音效三选一：切角小卡，选中态描边变琥珀色 */
   .sfx-options {
@@ -1090,7 +1104,7 @@
             <div class="about-card">
               <div class="about-brand">yuexuan</div>
               <div class="about-sub">大狗Tap · 本地版</div>
-              <div class="about-sub">代码以 MIT 许可发布</div>
+              <a class="about-link" href="LICENSE" target="_blank" rel="noopener">查看许可证</a>
             </div>
           </section>
 

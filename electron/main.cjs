@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 const { app, BrowserWindow, dialog, shell } = require('electron');
 
 const isDev = !app.isPackaged;
@@ -35,6 +35,30 @@ function reportLoadFailure(detail) {
   app.quit();
 }
 
+function openExternally(target) {
+  shell.openExternal(target).catch((error) => {
+    console.error('[大狗Tap] 打开外部链接失败', error);
+  });
+}
+
+/* 只允许把应用目录内的本地文件交给系统程序打开（例如设置里的 LICENSE），
+ * 打包后这些文件在 app.asar 里，外部程序读不到，改指 asarUnpack 的实体副本。 */
+function resolveLocalTarget(parsed) {
+  if (parsed.protocol !== 'file:') return null;
+  let target = null;
+  try {
+    target = fileURLToPath(parsed);
+  } catch (_) {
+    return null;
+  }
+  const appRoot = path.join(__dirname, '..');
+  if (target !== appRoot && !target.startsWith(appRoot + path.sep)) return null;
+  const packedSegment = `${path.sep}app.asar${path.sep}`;
+  return target.includes(packedSegment)
+    ? target.replace(packedSegment, `${path.sep}app.asar.unpacked${path.sep}`)
+    : target;
+}
+
 function guardWebContents(contents) {
   const pageUrl = resolvePageUrl();
 
@@ -46,14 +70,16 @@ function guardWebContents(contents) {
     console.warn('[大狗Tap] 已拦截页面导航', url);
   });
 
-  // 外部链接交给系统浏览器，且仅放行 https，降低被拉起任意协议的风险。
+  // 外部链接交给系统浏览器，且仅放行 https；应用目录内的本地文件（如 LICENSE）
+  // 也允许交给系统程序打开，其余协议与路径一律拦截。
   contents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
       if (parsed.protocol === 'https:') {
-        shell.openExternal(parsed.href).catch((error) => {
-          console.error('[大狗Tap] 打开外部链接失败', error);
-        });
+        openExternally(parsed.href);
+      } else {
+        const localTarget = resolveLocalTarget(parsed);
+        if (localTarget) openExternally(pathToFileURL(localTarget).href);
       }
     } catch (_) {
       /* 非法 URL 直接忽略 */
@@ -89,6 +115,8 @@ function createWindow() {
 
   guardWebContents(mainWindow.webContents);
   mainWindow.loadURL(resolvePageUrl()).catch((error) => {
+    // 关窗或重载导致的取消不是启动失败，别误弹错误框。
+    if (error && (error.code === 'ERR_ABORTED' || error.errno === -3)) return;
     console.error('[大狗Tap] loadURL 被拒绝', error);
     reportLoadFailure(String(error && error.message ? error.message : error));
   });

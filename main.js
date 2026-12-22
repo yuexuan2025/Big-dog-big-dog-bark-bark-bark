@@ -998,6 +998,13 @@ function handleGlobalKeyDown(event) {
     return;
   }
 
+  // 音频未启动前键盘只放行能启动音频的演奏键：
+  // 音量、静音、八度这些快捷操作一律不响应，避免启动前改动状态并写进本机存储。
+  if (!started) {
+    if (pianoKeyboardBinding(event.code)) handlePianoKeyDown(event);
+    return;
+  }
+
   // 音量：仅在非钢琴模式用 ↑↓，避免和演奏方向键混淆
   if (!performanceSettings.pianoMode) {
     if (event.key === 'ArrowUp') {

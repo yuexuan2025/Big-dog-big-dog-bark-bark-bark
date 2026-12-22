@@ -401,7 +401,7 @@ const electronMainSource = fs.readFileSync(
 assert.match(electronMainSource, /on\('will-navigate'/, '主进程必须拦截页面导航');
 assert.match(
   electronMainSource,
-  /openExternal\(parsed\.href\)\.catch\(/,
+  /shell\.openExternal\(target\)\.catch\(/,
   'shell.openExternal 被拒绝时不能产生未处理拒绝',
 );
 assert.match(
@@ -421,6 +421,28 @@ assert.match(electronMainSource, /app\.quit\(\)/, '启动失败必须退出进�
 assert.ok(
   Array.isArray(packageJson.build?.files) && packageJson.build.files.includes('LICENSE'),
   'build.files 必须包含 LICENSE，安装包内要带 MIT 许可',
+);
+assert.ok(
+  Array.isArray(packageJson.build?.asarUnpack) &&
+    packageJson.build.asarUnpack.includes('LICENSE'),
+  'LICENSE 必须 asarUnpack，界面的“查看许可证”才能交给系统程序打开',
+);
+assert.match(
+  electronMainSource,
+  /error\.code === 'ERR_ABORTED'/,
+  '关窗/重载导致的 ERR_ABORTED 不应被当成启动失败',
+);
+assert.match(electronMainSource, /resolveLocalTarget/, '本地许可文件要能交给系统程序打开');
+assert.match(electronMainSource, /function openExternally/, '打开外部目标必须有统一的失败处理');
+assert.match(
+  htmlSource,
+  /<a class="about-link" href="LICENSE" target="_blank" rel="noopener">/,
+  '关于卡必须提供可点击的许可证入口，且不破坏 CSP',
+);
+assert.match(
+  extractFunction('handleGlobalKeyDown'),
+  /if \(!started\) \{\s*\r?\n\s*if \(pianoKeyboardBinding\(event\.code\)\) handlePianoKeyDown\(event\);/,
+  '音频未启动前键盘只允许放行演奏键，音量与静音快捷键必须被挡住',
 );
 
 // afterPack：找不到 rcedit 时必须让打包失败，而不是产出没有图标的 exe。
