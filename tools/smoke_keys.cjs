@@ -161,6 +161,33 @@ const release = (key, extra = '') =>
     assert.check('钢琴键位说明为 Q–I / A–K / Z–,',
       /Q–I/.test(keyHint) && /A–K/.test(keyHint) && /Z–,/.test(keyHint), keyHint);
 
+    // 竖屏 390px：八度“+”不得被顶部按钮压住
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+    });
+    await sleep(500);
+    const portrait = await ev(`(function(){
+      const up = document.getElementById('octave-up');
+      const upRect = up.getBoundingClientRect();
+      const topRect = document.getElementById('top-controls').getBoundingClientRect();
+      const hit = document.elementFromPoint(upRect.left + upRect.width / 2, upRect.top + upRect.height / 2);
+      return {
+        viewport: { width: innerWidth, height: innerHeight },
+        up: { top: upRect.top, bottom: upRect.bottom, height: upRect.height },
+        top: { top: topRect.top },
+        clickable: Boolean(hit && hit.closest && hit.closest('#octave-up')),
+        landscape: document.getElementById('octave-controls').classList.contains('is-landscape'),
+        stageMarked: document.getElementById('stage').classList.contains('has-octave-bar'),
+      };
+    })()`);
+    assert.check('390px 竖屏已生效', portrait.viewport.width === 390 && portrait.landscape === false,
+      JSON.stringify(portrait.viewport));
+    assert.check('八度条占用上边缘', portrait.up.top === 0 && portrait.up.height > 20, JSON.stringify(portrait.up));
+    assert.check('顶部按钮让开八度条', portrait.top.top >= portrait.up.bottom, JSON.stringify(portrait));
+    assert.check('八度“+”完整可点', portrait.clickable === true, String(portrait.clickable));
+    await send('Emulation.clearDeviceMetricsOverride', {});
+    await sleep(300);
+
     // 钢琴模式：↑↓ 不再改音量
     const pianoVolume = await ev(`(function(){
       const before = volumePercent;

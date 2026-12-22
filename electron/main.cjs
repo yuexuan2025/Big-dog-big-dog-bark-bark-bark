@@ -12,12 +12,27 @@ function resolvePageUrl() {
   return pathToFileURL(path.join(__dirname, '..', 'index.html')).href;
 }
 
+let startupFailureReported = false;
+
+/* 启动失败时窗口通常还停在 show:false（ready-to-show 不会触发），
+ * 必须主动显示窗口、弹错、退出，并释放单实例锁，
+ * 否则用户只看到一个不出现的窗口和一直挂着的进程。 */
 function reportLoadFailure(detail) {
-  if (!app.isReady()) return;
-  dialog.showErrorBox(
-    '大狗Tap 启动失败',
-    `页面未能加载，请重新解压或重新安装后再试。\n\n${detail}`
-  );
+  if (startupFailureReported) return;
+  startupFailureReported = true;
+  console.error('[大狗Tap] 启动失败', detail);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+  }
+  if (app.isReady()) {
+    dialog.showErrorBox(
+      '大狗Tap 启动失败',
+      `页面未能加载，请重新解压或重新安装后再试。\n\n${detail}`
+    );
+  }
+  app.releaseSingleInstanceLock();
+  app.quit();
 }
 
 function guardWebContents(contents) {

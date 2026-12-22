@@ -267,6 +267,22 @@
   #top-controls.is-revealing-fast {
     transition-duration: .2s;
   }
+  /* 未开始演奏前锁死顶部控件：遮罩才是唯一的启动入口，
+     否则点音乐/设置会在不启动音频的情况下改状态。 */
+  #top-controls.is-locked {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  /* 八度条展开时把顶部按钮让开：竖屏下收到上条下方，横屏下缩进左右条内侧，
+     390px 窄屏也不会被“+”压住。 */
+  #stage.has-octave-bar #top-controls {
+    top: calc(max(14px, env(safe-area-inset-top)) + clamp(30px, 4.5vh, 40px) + 8px);
+  }
+  #stage.has-octave-bars-side #top-controls {
+    left: calc(max(14px, env(safe-area-inset-left)) + clamp(30px, 3.6vw, 42px) + 8px);
+    right: calc(max(14px, env(safe-area-inset-right)) + clamp(30px, 3.6vw, 42px) + 8px);
+  }
   /* 有未读红点时只固定设置入口；音乐/音效按钮仍按原规则隐藏。 */
   #audio-controls {
     opacity: 1;
@@ -1074,6 +1090,7 @@
             <div class="about-card">
               <div class="about-brand">yuexuan</div>
               <div class="about-sub">大狗Tap · 本地版</div>
+              <div class="about-sub">代码以 MIT 许可发布</div>
             </div>
           </section>
 

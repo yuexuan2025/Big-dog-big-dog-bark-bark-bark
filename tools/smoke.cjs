@@ -38,6 +38,21 @@ const PORT = Number(process.env.SMOKE_CDP_PORT || 9320);
     assert.check('页面引用 WebP 立绘', initial.images.some((src) => src.endsWith('.webp')),
       initial.images.join(','));
 
+    // 未开始演奏前顶部控件必须锁死，第一下点击只能启动音频
+    const lockedControls = await ev(`(function(){
+      const music = document.getElementById('music-toggle');
+      const rect = music.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return {
+        inert: document.getElementById('top-controls').inert === true,
+        locked: document.getElementById('top-controls').classList.contains('is-locked'),
+        hitId: hit ? (hit.id || hit.className || '') : '',
+      };
+    })()`);
+    assert.check('未开始时顶部控件 inert', lockedControls.inert === true, JSON.stringify(lockedControls));
+    assert.check('未开始时顶部控件带启动锁样式', lockedControls.locked === true, JSON.stringify(lockedControls));
+    assert.check('未开始时音乐按钮不可命中', lockedControls.hitId !== 'music-toggle', lockedControls.hitId);
+
     // 启动：首次点击解锁音频
     await ev(`document.getElementById('stage').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,clientX:120,clientY:120,isPrimary:true}))`);
     let started = null;
@@ -58,6 +73,13 @@ const PORT = Number(process.env.SMOKE_CDP_PORT || 9320);
     assert.check('9 段采样全部解码', started?.buffers === 9, `实际 ${started?.buffers}`);
     assert.check('AudioContext 处于运行态', started?.state === 'running', String(started?.state));
     assert.check('开始遮罩已隐藏', /(^|\s)hide(\s|$)/.test(started?.overlay || ''), started?.overlay);
+
+    const unlockedControls = await ev(`(function(){
+      const controls = document.getElementById('top-controls');
+      return { inert: controls.inert === true, locked: controls.classList.contains('is-locked') };
+    })()`);
+    assert.check('启动后顶部控件解锁', unlockedControls.inert === false && unlockedControls.locked === false,
+      JSON.stringify(unlockedControls));
 
     // 延音纹理延后构建：给空闲回调留出时间，最终应全部就绪
     for (let i = 0; i < 30; i++) {

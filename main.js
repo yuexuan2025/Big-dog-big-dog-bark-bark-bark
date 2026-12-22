@@ -229,6 +229,13 @@ function showControls() {
   topControls.classList.add('is-visible');
 }
 
+/* 音频未启动前锁死顶部控件：音乐/音效/设置都不能在未启动时被点到，
+ * 第一下点击只能落在开始遮罩上（启动成功后立刻解开）。 */
+function setTopControlsLocked(locked) {
+  topControls.classList.toggle('is-locked', locked);
+  topControls.inert = locked;
+}
+
 function hideControlsUntilIdle() {
   topControls.classList.remove('is-visible');
   topControls.classList.remove('is-revealing-fast');
@@ -506,6 +513,8 @@ function renderOctaveControls() {
 
   octaveControls.classList.toggle('is-visible', visible);
   octaveControls.classList.toggle('is-landscape', landscape);
+  stage.classList.toggle('has-octave-bar', visible);
+  stage.classList.toggle('has-octave-bars-side', visible && landscape);
   octaveControls.setAttribute('aria-hidden', String(!visible));
   octaveControls.inert = !visible;
   renderOctaveControlButton(octaveDownButton, currentOctave, currentOctave - 1, -1);
@@ -3277,6 +3286,7 @@ async function start() {
 
     started = true;
     overlay.classList.add('hide');
+    setTopControlsLocked(false);
     renderOctaveControls();
     // 延音纹理不阻塞首帧：空闲时逐段构建
     if (window.requestIdleCallback) {
@@ -3313,5 +3323,6 @@ buildGrid();
 fxResize();
 updateMuteButton(musicToggle, bgmMuted, '音乐');
 updateMuteButton(sfxToggle, sfxMuted, '音效');
+setTopControlsLocked(true);
 showControls();
 requestAnimationFrame(tick);

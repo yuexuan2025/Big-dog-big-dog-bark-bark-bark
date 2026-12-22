@@ -155,6 +155,7 @@ vm.runInNewContext(
   });
   const octaveDownButton = makeButton();
   const octaveUpButton = makeButton();
+  const stage = { classList: { toggle() {} } };
   const PIANO_OCTAVE_MIN = 3;
   const PIANO_OCTAVE_MAX = 6;
   const PIANO_DEFAULT_OCTAVE_START = 4;

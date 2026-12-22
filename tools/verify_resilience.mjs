@@ -291,6 +291,21 @@ assert.match(
   'start() 应在启动完成后安排纹理构建',
 );
 assert.match(
+  extractFunction('start'),
+  /setTopControlsLocked\(false\)/,
+  'start() 成功后必须解开顶部控件的启动锁',
+);
+assert.match(
+  mainSource,
+  /setTopControlsLocked\(true\)/,
+  '页面初始化时必须锁死顶部控件，只允许遮罩启动音频',
+);
+assert.match(
+  extractFunction('renderOctaveControls'),
+  /has-octave-bar/,
+  '八度条显示时必须给舞台打标记，让顶部控件避让',
+);
+assert.match(
   extractFunction('playPressVoice'),
   /if \(!sustain\)/,
   '纹理未就绪时 playPressVoice 必须退化为一次性短音',
@@ -395,6 +410,18 @@ assert.match(
   'loadURL 的拒绝必须有兜底',
 );
 assert.match(electronMainSource, /showErrorBox/, '加载失败必须给出可见提示');
+assert.match(electronMainSource, /startupFailureReported/, '启动失败只允许处理一次');
+assert.match(electronMainSource, /mainWindow\.show\(\)/, '启动失败必须把隐藏的窗口显示出来');
+assert.match(
+  electronMainSource,
+  /app\.releaseSingleInstanceLock\(\)/,
+  '启动失败必须释放单实例锁',
+);
+assert.match(electronMainSource, /app\.quit\(\)/, '启动失败必须退出进程，不能挂在后台');
+assert.ok(
+  Array.isArray(packageJson.build?.files) && packageJson.build.files.includes('LICENSE'),
+  'build.files 必须包含 LICENSE，安装包内要带 MIT 许可',
+);
 
 // afterPack：找不到 rcedit 时必须让打包失败，而不是产出没有图标的 exe。
 const requireCjs = createRequire(import.meta.url);
