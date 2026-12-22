@@ -11,6 +11,16 @@ const { execFileSync } = require('child_process');
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
+  // rcedit 是 Windows 可执行文件，在 Linux/macOS 上跑不起来（需要 wine），
+  // 交叉打包时明确告警：产物会保留 Electron 默认图标与版本信息。
+  if (process.platform !== 'win32') {
+    console.warn(
+      '[afterPack] 构建机不是 Windows，跳过 rcedit：产物的图标与版本信息为 Electron 默认值，' +
+        '正式发布请在 Windows 上重新打包。',
+    );
+    return;
+  }
+
   const exeName = `${context.packager.appInfo.productFilename}.exe`;
   const exePath = path.join(context.appOutDir, exeName);
   if (!fs.existsSync(exePath)) return;

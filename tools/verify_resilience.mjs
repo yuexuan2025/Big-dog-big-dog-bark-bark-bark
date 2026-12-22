@@ -408,8 +408,11 @@ fs.writeFileSync(path.join(afterPackOut, '大狗Tap.exe'), '');
 fs.writeFileSync(path.join(afterPackProject, 'build', 'icon.ico'), '');
 const savedLocalAppData = process.env.LOCALAPPDATA;
 const savedRceditPath = process.env.RCEDIT_PATH;
+const savedPlatform = process.platform;
 delete process.env.LOCALAPPDATA;
 delete process.env.RCEDIT_PATH;
+// 只有 Windows 构建机才可能跑到 rcedit；这里把平台伪装成 win32 来验证兜底分支。
+Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
 let afterPackError = null;
 try {
   await afterPack({
@@ -430,6 +433,7 @@ try {
 }
 if (savedLocalAppData !== undefined) process.env.LOCALAPPDATA = savedLocalAppData;
 if (savedRceditPath !== undefined) process.env.RCEDIT_PATH = savedRceditPath;
+Object.defineProperty(process, 'platform', { value: savedPlatform, configurable: true });
 fs.rmSync(afterPackRoot, { recursive: true, force: true });
 assert.ok(afterPackError, '找不到 rcedit 时 afterPack 必须报错，不能静默跳过');
 assert.match(String(afterPackError.message), /rcedit/, '错误信息必须指明缺少 rcedit');
