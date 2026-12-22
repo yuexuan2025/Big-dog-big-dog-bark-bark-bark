@@ -4,20 +4,10 @@ tools/tmp/
 *.log
 .DS_Store
 
-# 构建与打包中间产物（Windows / Android）
+# 构建与打包中间产物
 *.zip
-*.apk
-*.aab
-.gradle/
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
 
 # 本地环境与密钥文件
-*.keystore
-*.jks
-keystore.properties
 .env
 .idea/
 .vscode/

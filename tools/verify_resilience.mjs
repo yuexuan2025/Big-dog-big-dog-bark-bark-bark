@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -289,17 +288,8 @@ assert.ok(
   packageJson.scripts?.['assets:images']?.includes('optimize_images'),
   'package.json 缺少图片生成脚本入口',
 );
-assert.ok(
-  packageJson.scripts?.['assets:check']?.includes('sync_android_assets'),
-  'package.json 缺少 Android 资源校验入口',
-);
 
-/* ---------------- 9. Android 资源必须与根目录一致 ---------------- */
-execFileSync(process.execPath, [path.join(toolsDir, 'sync_android_assets.mjs')], {
-  stdio: 'pipe',
-});
-
-/* ---------------- 10. 内嵌音频包必须与 audio/*.wav 保持一致 ---------------- */
+/* ---------------- 9. 内嵌音频包必须与 audio/*.wav 保持一致 ---------------- */
 // 采样清单只认 tools/build_audio_data.mjs，避免测试与构建各维护一份。
 const builderSource = fs.readFileSync(path.join(toolsDir, 'build_audio_data.mjs'), 'utf8');
 const sampleMapMatch = builderSource.match(
@@ -331,20 +321,7 @@ assert.equal(
   'audio-data.js 与 audio/*.wav 不一致：改完采样必须运行 tools/build_audio_data.mjs 重建',
 );
 
-/* ---------------- 11. 打包与工程配置的硬约束 ---------------- */
-// Gradle 用 ISO-8859-1 读属性文件，BOM 会粘进首个键名，让 jvmargs 悄悄失效。
-for (const relativePath of [
-  'android/gradle.properties',
-  'android/gradle/wrapper/gradle-wrapper.properties',
-]) {
-  const raw = fs.readFileSync(path.join(rootDir, ...relativePath.split('/')));
-  assert.notDeepEqual(
-    [...raw.subarray(0, 3)],
-    [0xef, 0xbb, 0xbf],
-    `${relativePath} 不得带 UTF-8 BOM`,
-  );
-}
-
+/* ---------------- 10. 打包与 Electron 外壳的硬约束 ---------------- */
 // Electron 主进程：导航拦截、外部链接与加载失败都必须有处理分支。
 const electronMainSource = fs.readFileSync(
   path.join(rootDir, 'electron', 'main.cjs'),
@@ -409,6 +386,6 @@ console.log('- runtime error notices are throttled');
 console.log('- a single bad input no longer breaks the scheduler');
 console.log('- WSOLA sustain textures are built after startup with a one-shot fallback');
 console.log('- every referenced image exists and is a compressed WebP');
-console.log('- .gitignore, npm test entry, and Android asset parity are enforced');
+console.log('- .gitignore and the npm test entry are enforced');
 console.log('- audio-data.js stays byte-identical to a fresh rebuild from audio/*.wav');
-console.log('- Gradle property files stay BOM-free and the Electron shell fails loudly');
+console.log('- the Electron shell blocks off-page navigation and fails loudly');
