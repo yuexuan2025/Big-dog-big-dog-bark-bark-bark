@@ -6,9 +6,11 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -297,6 +299,108 @@ execFileSync(process.execPath, [path.join(toolsDir, 'sync_android_assets.mjs')],
   stdio: 'pipe',
 });
 
+/* ---------------- 10. 内嵌音频包必须与 audio/*.wav 保持一致 ---------------- */
+// 采样清单只认 tools/build_audio_data.mjs，避免测试与构建各维护一份。
+const builderSource = fs.readFileSync(path.join(toolsDir, 'build_audio_data.mjs'), 'utf8');
+const sampleMapMatch = builderSource.match(
+  /const sampleFiles = Object\.freeze\(\{([\s\S]*?)\}\);/,
+);
+assert.ok(sampleMapMatch, 'tools/build_audio_data.mjs 里找不到 sampleFiles 映射');
+const sampleFiles = [...sampleMapMatch[1].matchAll(/([A-Za-z0-9_]+):\s*'([^']+)'/g)]
+  .map((match) => [match[1], match[2]]);
+assert.ok(sampleFiles.length >= 9, `内嵌音频段数异常：${sampleFiles.length}`);
+
+const rebuiltAudioData = [
+  '/* 自动生成的音频数据（base64），来源：audio 文件夹中的运行时 WAV */',
+  'const AUDIO_B64 = {',
+  ...sampleFiles.map(([name, file]) => {
+    const audioPath = path.join(rootDir, 'audio', ...file.split('/'));
+    assert.ok(fs.existsSync(audioPath), `audio 目录缺少 ${file}`);
+    const wav = fs.readFileSync(audioPath);
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF', `${file} 不是 RIFF 容器`);
+    assert.equal(wav.toString('ascii', 8, 12), 'WAVE', `${file} 不是 WAVE 音频`);
+    assert.ok(wav.length > 44, `${file} 体积异常：${wav.length}`);
+    return `  ${name}: '${wav.toString('base64')}',`;
+  }),
+  '};',
+  '',
+].join('\n');
+assert.equal(
+  fs.readFileSync(path.join(rootDir, 'audio-data.js'), 'utf8'),
+  rebuiltAudioData,
+  'audio-data.js 与 audio/*.wav 不一致：改完采样必须运行 tools/build_audio_data.mjs 重建',
+);
+
+/* ---------------- 11. 打包与工程配置的硬约束 ---------------- */
+// Gradle 用 ISO-8859-1 读属性文件，BOM 会粘进首个键名，让 jvmargs 悄悄失效。
+for (const relativePath of [
+  'android/gradle.properties',
+  'android/gradle/wrapper/gradle-wrapper.properties',
+]) {
+  const raw = fs.readFileSync(path.join(rootDir, ...relativePath.split('/')));
+  assert.notDeepEqual(
+    [...raw.subarray(0, 3)],
+    [0xef, 0xbb, 0xbf],
+    `${relativePath} 不得带 UTF-8 BOM`,
+  );
+}
+
+// Electron 主进程：导航拦截、外部链接与加载失败都必须有处理分支。
+const electronMainSource = fs.readFileSync(
+  path.join(rootDir, 'electron', 'main.cjs'),
+  'utf8',
+);
+assert.match(electronMainSource, /on\('will-navigate'/, '主进程必须拦截页面导航');
+assert.match(
+  electronMainSource,
+  /openExternal\(parsed\.href\)\.catch\(/,
+  'shell.openExternal 被拒绝时不能产生未处理拒绝',
+);
+assert.match(
+  electronMainSource,
+  /loadURL\(resolvePageUrl\(\)\)\.catch\(/,
+  'loadURL 的拒绝必须有兜底',
+);
+assert.match(electronMainSource, /showErrorBox/, '加载失败必须给出可见提示');
+
+// afterPack：找不到 rcedit 时必须让打包失败，而不是产出没有图标的 exe。
+const requireCjs = createRequire(import.meta.url);
+const afterPack = requireCjs(path.join(rootDir, 'electron', 'afterPack.cjs')).default;
+const afterPackRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dagoutap-afterpack-'));
+const afterPackOut = path.join(afterPackRoot, 'out');
+const afterPackProject = path.join(afterPackRoot, 'project');
+fs.mkdirSync(afterPackOut, { recursive: true });
+fs.mkdirSync(path.join(afterPackProject, 'build'), { recursive: true });
+fs.writeFileSync(path.join(afterPackOut, '大狗Tap.exe'), '');
+fs.writeFileSync(path.join(afterPackProject, 'build', 'icon.ico'), '');
+const savedLocalAppData = process.env.LOCALAPPDATA;
+const savedRceditPath = process.env.RCEDIT_PATH;
+delete process.env.LOCALAPPDATA;
+delete process.env.RCEDIT_PATH;
+let afterPackError = null;
+try {
+  await afterPack({
+    electronPlatformName: 'win32',
+    appOutDir: afterPackOut,
+    packager: {
+      projectDir: afterPackProject,
+      appInfo: {
+        productFilename: '大狗Tap',
+        productName: '大狗Tap',
+        description: '大狗Tap',
+        version: '2.0.0',
+      },
+    },
+  });
+} catch (error) {
+  afterPackError = error;
+}
+if (savedLocalAppData !== undefined) process.env.LOCALAPPDATA = savedLocalAppData;
+if (savedRceditPath !== undefined) process.env.RCEDIT_PATH = savedRceditPath;
+fs.rmSync(afterPackRoot, { recursive: true, force: true });
+assert.ok(afterPackError, '找不到 rcedit 时 afterPack 必须报错，不能静默跳过');
+assert.match(String(afterPackError.message), /rcedit/, '错误信息必须指明缺少 rcedit');
+
 console.log('Resilience verification passed:');
 console.log('- scheduler resyncs after long stalls instead of replaying every missed step');
 console.log('- pagehide / visibilitychange restore the beat scheduler and audio context');
@@ -306,3 +410,5 @@ console.log('- a single bad input no longer breaks the scheduler');
 console.log('- WSOLA sustain textures are built after startup with a one-shot fallback');
 console.log('- every referenced image exists and is a compressed WebP');
 console.log('- .gitignore, npm test entry, and Android asset parity are enforced');
+console.log('- audio-data.js stays byte-identical to a fresh rebuild from audio/*.wav');
+console.log('- Gradle property files stay BOM-free and the Electron shell fails loudly');

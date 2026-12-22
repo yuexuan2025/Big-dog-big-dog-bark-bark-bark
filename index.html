@@ -484,11 +484,13 @@
     .control-button span { display: none; }
   }
 
-  /* 开始遮罩（首次点击解锁音频） */
+  /* 开始遮罩（首次点击解锁音频）
+     z-index 必须高于 #octave-controls（12）：冷启动时八度条可能因上次设置而
+     已经显示，若压在遮罩之上且拦下 pointerdown，第一次点击就启动不了音频。 */
   #overlay {
     position: absolute;
     inset: 0;
-    z-index: 10;
+    z-index: 13;
     display: flex;
     flex-direction: column;
     gap: 2.2vmin;
@@ -514,11 +516,12 @@
   }
   @keyframes pulse { 50% { opacity: .35; } }
 
-  /* 设置菜单：与开始遮罩同款的半透明米白背景，盖在所有常驻元素之上 */
+  /* 设置菜单：与开始遮罩同款的半透明米白背景，盖在所有常驻元素之上，
+     z-index 高于 #app-notice（60），提示条不得压住对话框。 */
   #settings-overlay {
     position: absolute;
     inset: 0;
-    z-index: 40;
+    z-index: 70;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1139,7 +1142,7 @@
               <button class="setting-row" id="piano-mode-setting" type="button" role="switch" aria-checked="false" data-setting="pianoMode">
                 <span class="setting-copy">
                   <span class="setting-name">钢琴模式</span>
-                  <span class="setting-description">键盘 A–L / 1–0 演奏白键音阶</span>
+                  <span class="setting-description">键盘 Q–I / A–K / Z–, 演奏白键音阶</span>
                 </span>
                 <span class="setting-switch" aria-hidden="true"></span>
               </button>

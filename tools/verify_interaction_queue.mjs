@@ -74,12 +74,21 @@ assert.match(
 assert.match(
   htmlSource,
   /#octave-controls\s*\{[\s\S]*?z-index:\s*12;/,
-  'octave controls must stay above the startup overlay while remaining below top controls',
+  'octave controls must stay below the top controls',
+);
+// 冷启动首点：开始遮罩必须盖住八度条，否则边缘按钮会吞掉第一次点击。
+const octaveLayer = Number(
+  htmlSource.match(/#octave-controls\s*\{[\s\S]*?z-index:\s*(\d+);/)[1],
+);
+const overlayLayer = Number(htmlSource.match(/#overlay\s*\{[\s\S]*?z-index:\s*(\d+);/)[1]);
+assert.ok(
+  overlayLayer > octaveLayer,
+  `the startup overlay must cover the octave bar (overlay ${overlayLayer} vs octave ${octaveLayer})`,
 );
 assert.match(
   mainSource,
-  /button\.addEventListener\('pointerdown', event => event\.stopPropagation\(\)\)/,
-  'octave controls must not leak pointerdown into the stage startup/input handler',
+  /button\.addEventListener\('pointerdown', event => \{[\s\S]{0,200}?if \(!started\) return;[\s\S]{0,60}?event\.stopPropagation\(\);/,
+  'octave controls must hand pointerdown back to the startup handler before audio starts',
 );
 assert.match(
   extractFunction('handlePianoKeyUp'),
@@ -118,6 +127,64 @@ for (const name of ['enqueueActivation', 'enqueueSustainRetune']) {
     `${name} must compact the remaining queue after replacement`,
   );
 }
+
+/* ---------------- 八度条在音频启动前必须保持隐藏 ---------------- */
+assert.match(
+  extractFunction('start'),
+  /renderOctaveControls\(\)/,
+  'start() must re-render the octave bar once playback is ready',
+);
+const octaveVisibilitySandbox = {};
+vm.runInNewContext(
+  `
+  let started = false;
+  const performanceSettings = { pianoMode: true, octaveSwitching: true, pianoOctaveStart: 4 };
+  const classes = new Set();
+  const octaveControls = {
+    classList: {
+      toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+      contains(name) { return classes.has(name); },
+    },
+    setAttribute() {},
+    set inert(value) { if (value) classes.add('inert'); else classes.delete('inert'); },
+  };
+  const makeButton = () => ({
+    disabled: false,
+    querySelector: () => ({ textContent: '' }),
+    setAttribute() {},
+  });
+  const octaveDownButton = makeButton();
+  const octaveUpButton = makeButton();
+  const PIANO_OCTAVE_MIN = 3;
+  const PIANO_OCTAVE_MAX = 6;
+  const PIANO_DEFAULT_OCTAVE_START = 4;
+  function getStageMetrics() { return { width: 900, height: 500 }; }
+  function normalizePianoOctaveStart(value) { return Number(value); }
+  function effectivePianoOctaveStart() { return 4; }
+  ${extractFunction('octaveControlsEnabled')}
+  ${extractFunction('renderOctaveControlButton')}
+  ${extractFunction('renderOctaveControls')}
+  globalThis.octaveApi = {
+    render(isStarted) {
+      started = isStarted;
+      classes.clear();
+      renderOctaveControls();
+      return classes.has('is-visible');
+    },
+  };
+  `,
+  octaveVisibilitySandbox,
+);
+assert.equal(
+  octaveVisibilitySandbox.octaveApi.render(false),
+  false,
+  'the octave bar must stay hidden before audio starts so the first tap can start playback',
+);
+assert.equal(
+  octaveVisibilitySandbox.octaveApi.render(true),
+  true,
+  'the octave bar must appear once playback has started',
+);
 
 const sandbox = {};
 vm.runInNewContext(
@@ -390,7 +457,12 @@ vm.runInNewContext(
   }
   function renderLocalUiState() {}
   function renderOctaveControls() {}
-  function persistPerformanceSettings() { queued.push(performanceSettings.pianoOctaveStart); }
+  const savedStates = [];
+  function renderPerformanceSaveStatus(saved) { savedStates.push(saved); }
+  function persistPerformanceSettings() {
+    queued.push(performanceSettings.pianoOctaveStart);
+    return true;
+  }
   ${extractFunction('normalizePianoOctaveStart')}
   ${extractFunction('octaveControlsEnabled')}
   ${extractFunction('shiftPianoOctave')}
@@ -400,6 +472,7 @@ vm.runInNewContext(
     setEnabled(enabled) { performanceSettings.octaveSwitching = enabled; },
     applied,
     queued,
+    savedStates,
   };
   `,
   octaveSandbox,

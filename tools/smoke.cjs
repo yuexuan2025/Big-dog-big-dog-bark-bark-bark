@@ -149,6 +149,40 @@ const PORT = Number(process.env.SMOKE_CDP_PORT || 9320);
     assert.check('钢琴模式下网格同步为 24 格', layout.piano.cells === 24, String(layout.piano.cells));
     assert.check('钢琴模式展开八度设置行', layout.piano.octaveRowVisible === true, String(layout.piano.octaveRowVisible));
 
+    // 本地存储写入失败时必须明说，不能继续宣称“已自动保存”
+    const storageFailure = await ev(`(function(){
+      const status = document.getElementById('performance-settings-status');
+      const before = status.textContent;
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(){ throw new Error('QuotaExceededError'); };
+      let toggled = false;
+      try {
+        document.getElementById('show-grid-setting').click();
+        toggled = status.classList.contains('is-error');
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+      const notice = document.getElementById('app-notice');
+      return {
+        toggled,
+        statusText: status.textContent,
+        noticeText: notice.textContent,
+        noticeVisible: notice.classList.contains('is-visible'),
+        recovers: (function(){
+          document.getElementById('show-grid-setting').click();
+          return !status.classList.contains('is-error') && status.textContent === before;
+        })(),
+      };
+    })()`);
+    assert.check('存储失败时设置状态转为错误', storageFailure.toggled === true, JSON.stringify(storageFailure));
+    assert.check('存储失败文案不再宣称已保存',
+      storageFailure.statusText.includes('无法保存') || storageFailure.statusText.includes('不可用'),
+      storageFailure.statusText);
+    assert.check('存储失败给出提示条',
+      storageFailure.noticeVisible === true && /存储/.test(storageFailure.noticeText),
+      storageFailure.noticeText);
+    assert.check('存储恢复后状态回正常', storageFailure.recovers === true, JSON.stringify(storageFailure));
+
     assert.check('运行期间无未捕获异常', session.exceptions.length === 0, session.exceptions.join(' | '));
     assert.check('运行期间无 console.error', session.consoleErrors.length === 0, session.consoleErrors.join(' | '));
 

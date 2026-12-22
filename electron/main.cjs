@@ -2,7 +2,7 @@
 
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
@@ -12,18 +12,45 @@ function resolvePageUrl() {
   return pathToFileURL(path.join(__dirname, '..', 'index.html')).href;
 }
 
-function setupWindowOpenHandler(win) {
+function reportLoadFailure(detail) {
+  if (!app.isReady()) return;
+  dialog.showErrorBox(
+    '大狗Tap 启动失败',
+    `页面未能加载，请重新解压或重新安装后再试。\n\n${detail}`
+  );
+}
+
+function guardWebContents(contents) {
+  const pageUrl = resolvePageUrl();
+
+  // 页面只应停留在本地 index.html；任何 location.href / 表单 / 拖入文件
+  // 触发的导航一律拦截，放行自身这一份 URL。
+  contents.on('will-navigate', (event, url) => {
+    if (url === pageUrl) return;
+    event.preventDefault();
+    console.warn('[大狗Tap] 已拦截页面导航', url);
+  });
+
   // 外部链接交给系统浏览器，且仅放行 https，降低被拉起任意协议的风险。
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url);
       if (parsed.protocol === 'https:') {
-        shell.openExternal(parsed.href);
+        shell.openExternal(parsed.href).catch((error) => {
+          console.error('[大狗Tap] 打开外部链接失败', error);
+        });
       }
     } catch (_) {
       /* 非法 URL 直接忽略 */
     }
     return { action: 'deny' };
+  });
+
+  // 主框架加载失败时窗口会停在空白页，必须给出可见提示。
+  contents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return; // -3 = ERR_ABORTED（正常取消）
+    console.error('[大狗Tap] 页面加载失败', code, desc, url);
+    reportLoadFailure(`${code} ${desc} ${url}`);
   });
 }
 
@@ -45,11 +72,10 @@ function createWindow() {
     },
   });
 
-  setupWindowOpenHandler(mainWindow);
-  mainWindow.loadURL(resolvePageUrl());
-
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
-    console.error('[大狗Tap] 页面加载失败', code, desc, url);
+  guardWebContents(mainWindow.webContents);
+  mainWindow.loadURL(resolvePageUrl()).catch((error) => {
+    console.error('[大狗Tap] loadURL 被拒绝', error);
+    reportLoadFailure(String(error && error.message ? error.message : error));
   });
 
   mainWindow.once('ready-to-show', () => {

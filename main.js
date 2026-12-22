@@ -394,7 +394,10 @@ function readLocalFlag(key, fallback = false) {
 function writeLocalFlag(key, value) {
   try {
     window.localStorage.setItem(key, value ? '1' : '0');
-  } catch (_) { /* 忽略写入失败 */ }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function readLocalValue(key, fallback = '') {
@@ -409,7 +412,10 @@ function readLocalValue(key, fallback = '') {
 function writeLocalValue(key, value) {
   try {
     window.localStorage.setItem(key, String(value));
-  } catch (_) { /* 忽略写入失败 */ }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function showNotice(message, isError = false) {
@@ -491,7 +497,9 @@ function renderOctaveControlButton(button, currentOctave, targetOctave, directio
 }
 
 function renderOctaveControls() {
-  const visible = octaveControlsEnabled();
+  // 音频未启动前不显示八度条：冷启动的第一次点击必须落到开始遮罩上，
+  // 否则边缘按钮会吞掉首点，音频永远起不来。start() 成功后会重新渲染。
+  const visible = started && octaveControlsEnabled();
   const { width, height } = getStageMetrics();
   const landscape = width >= height;
   const currentOctave = effectivePianoOctaveStart();
@@ -565,12 +573,19 @@ function replacePerformanceSettings(nextSettings) {
   applyPerformanceSettings(previousSettings);
 }
 
+const PERFORMANCE_SAVED_TEXT = '改动会自动保存在本机';
+const PERFORMANCE_UNSAVED_TEXT = '本机存储不可用，改动只在本次运行内有效';
+let performanceSaveOk = true;
+
 function persistPerformanceSettings() {
-  writeLocalFlag(LOCAL_KEYS.pianoMode, performanceSettings.pianoMode);
-  writeLocalFlag(LOCAL_KEYS.octaveSwitching, performanceSettings.octaveSwitching);
-  writeLocalFlag(LOCAL_KEYS.rhythmSnap, performanceSettings.rhythmSnap);
-  writeLocalFlag(LOCAL_KEYS.showGrid, performanceSettings.showGrid);
-  writeLocalValue(LOCAL_KEYS.pianoOctaveStart, performanceSettings.pianoOctaveStart);
+  const results = [
+    writeLocalFlag(LOCAL_KEYS.pianoMode, performanceSettings.pianoMode),
+    writeLocalFlag(LOCAL_KEYS.octaveSwitching, performanceSettings.octaveSwitching),
+    writeLocalFlag(LOCAL_KEYS.rhythmSnap, performanceSettings.rhythmSnap),
+    writeLocalFlag(LOCAL_KEYS.showGrid, performanceSettings.showGrid),
+    writeLocalValue(LOCAL_KEYS.pianoOctaveStart, performanceSettings.pianoOctaveStart),
+  ];
+  return results.every(Boolean);
 }
 
 function loadLocalPerformanceSettings() {
@@ -592,9 +607,23 @@ function renderPerformanceSettings() {
     button.setAttribute('aria-checked', String(performanceSettings[settingName] === true));
     button.disabled = false;
   }
-  performanceSettingsStatus.classList.remove('is-error');
-  performanceSettingsStatus.textContent = '改动会自动保存在本机';
+  performanceSettingsStatus.classList.toggle('is-error', !performanceSaveOk);
+  performanceSettingsStatus.textContent = performanceSaveOk
+    ? PERFORMANCE_SAVED_TEXT
+    : PERFORMANCE_UNSAVED_TEXT;
   renderOctaveControls();
+}
+
+/* 本地存储可能被隐私模式/配额/受限 WebView 拒绝；写入失败必须让用户看见，
+ * 不能让界面继续宣称“已自动保存”。renderPerformanceSettings 会重画状态条，
+ * 所以最近一次保存结果要记住，不能被后续重绘冲掉。 */
+function renderPerformanceSaveStatus(saved) {
+  performanceSaveOk = saved;
+  performanceSettingsStatus.classList.toggle('is-error', !saved);
+  performanceSettingsStatus.textContent = saved
+    ? PERFORMANCE_SAVED_TEXT
+    : PERFORMANCE_UNSAVED_TEXT;
+  if (!saved) reportRuntimeError('本机存储不可用，设置无法保存。');
 }
 
 function renderLocalUiState() {
@@ -833,7 +862,7 @@ function handlePerformanceSettingClick(button) {
   if (!(settingName in performanceSettings)) return;
   const nextValue = !performanceSettings[settingName];
   replacePerformanceSettings({ ...performanceSettings, [settingName]: nextValue });
-  persistPerformanceSettings();
+  renderPerformanceSaveStatus(persistPerformanceSettings());
   renderLocalUiState();
 }
 
@@ -852,7 +881,7 @@ function shiftPianoOctave(direction) {
   const previousSettings = { ...performanceSettings };
   performanceSettings.pianoOctaveStart = targetOctave;
   applyPerformanceSettings(previousSettings);
-  persistPerformanceSettings();
+  renderPerformanceSaveStatus(persistPerformanceSettings());
   renderLocalUiState();
   return true;
 }
@@ -861,7 +890,11 @@ for (const [button, direction] of [
   [octaveDownButton, -1],
   [octaveUpButton, 1],
 ]) {
-  button.addEventListener('pointerdown', event => event.stopPropagation());
+  button.addEventListener('pointerdown', event => {
+    // 未开始演奏时把事件交还给开始逻辑，绝不吞掉冷启动首点。
+    if (!started) return;
+    event.stopPropagation();
+  });
   button.addEventListener('click', event => {
     event.stopPropagation();
     shiftPianoOctave(direction);
@@ -947,7 +980,11 @@ function handleGlobalKeyDown(event) {
     return;
   }
 
-  // 输入框/组合键一律不抢；设置打开时不走演奏与全局音量
+  // 设置面板打开时不吃任何演奏与全局快捷键（Tab / Esc 已在上面处理）。
+  // 这个判断必须排在音量分支之前，否则焦点在关闭按钮上时 ↑↓ 仍会改音量。
+  if (settingsOpen) return;
+
+  // 输入框/组合键一律不抢
   if (isTypingTarget(event.target) || event.ctrlKey || event.altKey || event.metaKey) {
     return;
   }
@@ -979,7 +1016,6 @@ function handleGlobalKeyDown(event) {
     }
   }
 
-  if (settingsOpen) return;
   handlePianoKeyDown(event);
 }
 
@@ -3236,6 +3272,7 @@ async function start() {
 
     started = true;
     overlay.classList.add('hide');
+    renderOctaveControls();
     // 延音纹理不阻塞首帧：空闲时逐段构建
     if (window.requestIdleCallback) {
       requestIdleCallback(scheduleSustainTextureBuild, { timeout: 1500 });

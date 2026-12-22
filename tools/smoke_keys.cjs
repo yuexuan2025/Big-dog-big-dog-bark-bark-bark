@@ -20,8 +20,54 @@ const release = (key, extra = '') =>
 
   try {
     session = await launch({ url: `${server.origin}/index.html`, port: PORT });
-    const { ev } = session;
+    const { ev, send } = session;
     await sleep(600);
+
+    // 冷启动回归：上次留下“钢琴模式 + 八度切换”时，边缘的第一次点击仍必须能启动音频
+    const coldSetup = await ev(`(function(){
+      document.getElementById('settings-button').click();
+      const pianoRow = document.getElementById('piano-mode-setting');
+      if (pianoRow.getAttribute('aria-checked') !== 'true') pianoRow.click();
+      const octaveRow = document.getElementById('octave-switching-setting');
+      if (!octaveRow.hidden && octaveRow.getAttribute('aria-checked') !== 'true') octaveRow.click();
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      return {
+        started,
+        pianoMode: performanceSettings.pianoMode,
+        octaveSwitching: performanceSettings.octaveSwitching,
+        octaveVisible: document.getElementById('octave-controls').classList.contains('is-visible'),
+        settingsClosed: !document.getElementById('settings-overlay').classList.contains('is-open'),
+      };
+    })()`);
+    assert.check('冷启动前仍在未开始状态', coldSetup.started === false, JSON.stringify(coldSetup));
+    assert.check('冷启动前钢琴与八度已开启', coldSetup.pianoMode === true && coldSetup.octaveSwitching === true,
+      JSON.stringify(coldSetup));
+    assert.check('未开始演奏时八度条不显示', coldSetup.octaveVisible === false, String(coldSetup.octaveVisible));
+
+    // 在横屏左侧八度条的位置真点一下（走浏览器命中测试，而不是直接派发给 stage）
+    const EDGE_POINT = { x: 10, y: 350 };
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x: EDGE_POINT.x, y: EDGE_POINT.y, button: 'left', clickCount: 1,
+    });
+    let coldStarted = false;
+    for (let i = 0; i < 60; i++) {
+      await sleep(100);
+      if (await ev(`typeof started !== 'undefined' && started`)) { coldStarted = true; break; }
+    }
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: EDGE_POINT.x, y: EDGE_POINT.y, button: 'left', clickCount: 1,
+    });
+    assert.check('边缘首次点击就能启动音频', coldStarted === true, String(coldStarted));
+    assert.check('启动后八度条恢复显示',
+      (await ev(`document.getElementById('octave-controls').classList.contains('is-visible')`)) === true);
+
+    // 还原成默认的非钢琴设置，继续后面的快捷键用例
+    await ev(`(function(){
+      document.getElementById('settings-button').click();
+      const pianoRow = document.getElementById('piano-mode-setting');
+      if (pianoRow.getAttribute('aria-checked') === 'true') pianoRow.click();
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    })()`);
 
     // 启动音频
     await ev(`document.getElementById('stage').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,clientX:120,clientY:120,isPrimary:true}))`);
@@ -59,6 +105,36 @@ const release = (key, extra = '') =>
     assert.check('M/N 可恢复', muteKeys.restored.bgm === muteKeys.before.bgm && muteKeys.restored.sfx === muteKeys.before.sfx,
       JSON.stringify(muteKeys.restored));
 
+    // 设置面板打开时焦点停在关闭按钮：↑↓ 不得改音量，提示条也不得压住对话框
+    const settingsKeys = await ev(`(function(){
+      const notice = document.getElementById('app-notice');
+      document.getElementById('settings-button').click();
+      const focused = document.activeElement ? document.activeElement.id : '';
+      const before = volumePercent;
+      const noticeBefore = notice.textContent;
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',code:'ArrowUp',bubbles:true}));
+      const after = volumePercent;
+      const noticeAfter = notice.textContent;
+      const zIndex = (id) => Number(getComputedStyle(document.getElementById(id)).zIndex) || 0;
+      const layers = {
+        overlay: zIndex('overlay'),
+        octave: zIndex('octave-controls'),
+        settings: zIndex('settings-overlay'),
+        notice: zIndex('app-notice'),
+      };
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      return { focused, before, after, noticeBefore, noticeAfter, layers };
+    })()`);
+    assert.check('设置面板焦点落在关闭按钮', settingsKeys.focused === 'settings-close', String(settingsKeys.focused));
+    assert.check('设置面板打开时 ↑↓ 不改音量', settingsKeys.before === settingsKeys.after,
+      `${settingsKeys.before} → ${settingsKeys.after}`);
+    assert.check('设置面板打开时不弹音量提示', settingsKeys.noticeBefore === settingsKeys.noticeAfter,
+      `${settingsKeys.noticeBefore} → ${settingsKeys.noticeAfter}`);
+    assert.check('开始遮罩层级高于八度条', settingsKeys.layers.overlay > settingsKeys.layers.octave,
+      JSON.stringify(settingsKeys.layers));
+    assert.check('设置对话框层级高于提示条', settingsKeys.layers.settings > settingsKeys.layers.notice,
+      JSON.stringify(settingsKeys.layers));
+
     // 打开钢琴模式与八度切换
     const piano = await ev(`(function(){
       document.getElementById('settings-button').click();
@@ -79,6 +155,11 @@ const release = (key, extra = '') =>
     assert.check('八度切换已开启', piano.octaveSwitching === true, String(piano.octaveSwitching));
     assert.check('八度控件随设置显示', piano.octaveControlsVisible === true, String(piano.octaveControlsVisible));
     assert.check('设置面板已关闭', piano.settingsClosed === true, String(piano.settingsClosed));
+
+    // 键位说明必须与实现里的三行白键一致
+    const keyHint = await ev(`document.querySelector('#piano-mode-setting .setting-description').textContent`);
+    assert.check('钢琴键位说明为 Q–I / A–K / Z–,',
+      /Q–I/.test(keyHint) && /A–K/.test(keyHint) && /Z–,/.test(keyHint), keyHint);
 
     // 钢琴模式：↑↓ 不再改音量
     const pianoVolume = await ev(`(function(){
